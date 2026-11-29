@@ -35,17 +35,26 @@ private const val STRING = "Ljava/lang/String;"
 private const val SOURCE = "Landroid/graphics/ImageDecoder\$Source;"
 private const val HEADER_LISTENER = "Landroid/graphics/ImageDecoder\$OnHeaderDecodedListener;"
 
+private const val MEDIA_CODEC = "Landroid/media/MediaCodec;"
+private const val MEDIA_CODEC_LIST = "Landroid/media/MediaCodecList;"
+private const val MEDIA_CODEC_INFO_ARRAY = "[Landroid/media/MediaCodecInfo;"
+private const val MEDIA_FORMAT = "Landroid/media/MediaFormat;"
+
 /**
- * A static Android method that decodes an image, and the extension method with the same
- * parameters and return type that replaces it.
+ * An Android method that decodes an image or creates a video decoder, and the static extension
+ * method that replaces it. A virtual method is replaced by an extension method that takes the
+ * object as its first parameter.
  */
 private class HookTarget(
     val definingClass: String,
     val name: String,
     val descriptor: String,
     val extensionName: String,
+    val virtual: Boolean = false,
 ) {
     val key = "$definingClass->$name$descriptor"
+
+    val extensionDescriptor = if (virtual) "($definingClass${descriptor.substring(1)}" else descriptor
 }
 
 /**
@@ -73,12 +82,19 @@ private val HOOK_TARGETS = listOf(
     // Drawable.
     HookTarget(DRAWABLE_CLASS, "createFromStream", "($INPUT_STREAM$STRING)$DRAWABLE", "createFromStream"),
     HookTarget(DRAWABLE_CLASS, "createFromPath", "($STRING)$DRAWABLE", "createFromPath"),
+
+    // Video (Canvas, video clips and video podcasts). The video decoders are hidden from the app and
+    // can't be created, so the player has no way to play video and keeps playing the audio.
+    HookTarget(MEDIA_CODEC_LIST, "getCodecInfos", "()$MEDIA_CODEC_INFO_ARRAY", "getCodecInfos", virtual = true),
+    HookTarget(MEDIA_CODEC_LIST, "findDecoderForFormat", "($MEDIA_FORMAT)$STRING", "findDecoderForFormat", virtual = true),
+    HookTarget(MEDIA_CODEC, "createDecoderByType", "($STRING)$MEDIA_CODEC", "createDecoderByType"),
+    HookTarget(MEDIA_CODEC, "createByCodecName", "($STRING)$MEDIA_CODEC", "createByCodecName"),
 ).associateBy { it.key }
 
 /**
  * Checked first, so the full key is only built for calls to these classes.
  */
-private val HOOKED_CLASSES = setOf(BITMAP_FACTORY, IMAGE_DECODER, DRAWABLE_CLASS)
+private val HOOKED_CLASSES = setOf(BITMAP_FACTORY, IMAGE_DECODER, DRAWABLE_CLASS, MEDIA_CODEC, MEDIA_CODEC_LIST)
 
 private val MethodReference.key: String
     get() = "$definingClass->$name(${parameterTypes.joinToString("")})$returnType"
@@ -90,13 +106,16 @@ private val MethodReference.key: String
 private class Hook(val index: Int, val replacement: String)
 
 private fun Instruction.toHookOrNull(index: Int): Hook? {
-    if (opcode != Opcode.INVOKE_STATIC && opcode != Opcode.INVOKE_STATIC_RANGE) return null
+    val isStatic = opcode == Opcode.INVOKE_STATIC || opcode == Opcode.INVOKE_STATIC_RANGE
+    val isVirtual = opcode == Opcode.INVOKE_VIRTUAL || opcode == Opcode.INVOKE_VIRTUAL_RANGE
+    if (!isStatic && !isVirtual) return null
 
     val reference = (this as? ReferenceInstruction)?.reference as? MethodReference ?: return null
     if (reference.definingClass !in HOOKED_CLASSES) return null
 
     val target = HOOK_TARGETS[reference.key] ?: return null
-    val extensionMethod = "$EXTENSION_CLASS->${target.extensionName}${target.descriptor}"
+    if (target.virtual != isVirtual) return null
+    val extensionMethod = "$EXTENSION_CLASS->${target.extensionName}${target.extensionDescriptor}"
 
     return when (this) {
         is FiveRegisterInstruction -> {
@@ -118,8 +137,9 @@ private fun Instruction.toHookOrNull(index: Int): Hook? {
 @Suppress("unused")
 val blockImagesPatch = patch(
     name = "Block images",
-    description = "Replaces every image in Spotify (album covers, artists, podcasts, profiles, ads, " +
-        "notification and lock screen art) with a plain dark placeholder. Audio is not affected.",
+    description = "Blocks every image in Spotify (album covers, artists, podcasts, profiles, ads, " +
+        "notification and lock screen art) and all video (Canvas, video clips, video podcasts), " +
+        "as if the app had no access to them. Audio is not affected.",
     default = true,
 ) {
     compatibleWith(COMPATIBILITY_SPOTIFY)
@@ -157,9 +177,9 @@ val blockImagesPatch = patch(
         }
 
         if (hookCount == 0) {
-            throw PatchException("Block images: no image decoding call was found in the app")
+            throw PatchException("Block images: no image or video call was found in the app")
         }
 
-        logger.info("Block images: replaced $hookCount image decoding calls in ${classesToPatch.size} classes")
+        logger.info("Block images: replaced $hookCount image and video calls in ${classesToPatch.size} classes")
     }
 }
