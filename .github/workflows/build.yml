@@ -1,8 +1,7 @@
 name: Build patches
 
-# Builds the patches on every push. On main it publishes the .mpp file as the release
-# "latest-build", so it always has the same download link:
-# https://github.com/<owner>/<repo>/releases/download/latest-build/spotify-no-images.mpp
+# Builds the patches on every push. On main every build gets a new version, 1.0.<run number>,
+# which is written into the .mpp file itself, and is published as the release v1.0.<run number>.
 #
 # Morphe Manager can add this URL as an auto-updating source:
 # https://raw.githubusercontent.com/<owner>/<repo>/main/patches-bundle.json
@@ -41,6 +40,15 @@ jobs:
       - name: Cache Gradle
         uses: burrunan/gradle-cache-action@v3
 
+      # The version inside the .mpp file must be the same as in patches-bundle.json, or the manager
+      # sees no update.
+      - name: Set version
+        run: |
+          VERSION="1.0.${{ github.run_number }}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          sed -i "s/^version = .*/version = $VERSION/" gradle.properties
+          cat gradle.properties
+
       # The Morphe libraries come from GitHub Packages. GITHUB_TOKEN can read them.
       # If it ever can't, add a classic token with read:packages as the secret GPR_TOKEN.
       - name: Build Android bundle
@@ -56,37 +64,36 @@ jobs:
           name: patches
           path: patches/build/libs
 
-      - name: Publish latest-build release
+      - name: Publish release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           MPP="$(ls patches/build/libs/patches-*.mpp | grep -v -e sources -e javadoc | head -n 1)"
-          cp "$MPP" spotify-no-images.mpp
-          gh release delete latest-build --yes --cleanup-tag || true
-          gh release create latest-build spotify-no-images.mpp \
+          cp "$MPP" "spotify-no-images-$VERSION.mpp"
+          gh release create "v$VERSION" "spotify-no-images-$VERSION.mpp" \
             --target "$GITHUB_SHA" \
-            --title "Spotify No Images ($(date -u '+%Y-%m-%d %H:%M') UTC)" \
-            --notes "Built from ${GITHUB_SHA::7}. Download spotify-no-images.mpp and add it in Morphe Manager." \
+            --title "Spotify No Images v$VERSION" \
+            --notes "Build ${GITHUB_SHA::7}. Add the patches-bundle.json link in Morphe Manager, or download spotify-no-images-$VERSION.mpp." \
             --latest
 
-      # The version goes up on every build, so Morphe Manager sees an update.
+      # The download link changes on every version, so Morphe Manager sees an update.
       - name: Update patches-bundle.json
         if: github.ref == 'refs/heads/main'
         env:
           REPO: ${{ github.repository }}
-          RUN_NUMBER: ${{ github.run_number }}
           SHA: ${{ github.sha }}
         run: |
           python3 - <<'PY'
           import json, os, datetime
           repo = os.environ["REPO"]
+          version = os.environ["VERSION"]
           data = {
               "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"),
-              "description": "Spotify No Images, build " + os.environ["SHA"][:7],
-              "download_url": f"https://github.com/{repo}/releases/download/latest-build/spotify-no-images.mpp",
+              "description": "Spotify No Images v" + version + " (build " + os.environ["SHA"][:7] + ")",
+              "download_url": f"https://github.com/{repo}/releases/download/v{version}/spotify-no-images-{version}.mpp",
               "signature_download_url": "",
-              "version": "1.0." + os.environ["RUN_NUMBER"],
+              "version": version,
           }
           with open("patches-bundle.json", "w", encoding="utf-8") as f:
               json.dump(data, f, indent=2, ensure_ascii=False)
@@ -94,7 +101,7 @@ jobs:
           PY
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add patches-bundle.json
-          git commit -m "chore: update patches-bundle.json [skip ci]" || exit 0
+          git add patches-bundle.json gradle.properties
+          git commit -m "chore: release v$VERSION [skip ci]" || exit 0
           git pull --rebase origin main
           git push origin HEAD:main
