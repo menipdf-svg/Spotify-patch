@@ -1,34 +1,25 @@
 package app.morphe.extension.spotify.patches;
 
 import android.annotation.TargetApi;
-import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.ImageDecoder;
 import android.graphics.Rect;
-import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
-import android.os.Build;
 
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.InputStream;
 
 /**
- * Replaces the pixels of every decoded image with a plain dark color.
+ * Makes every image decode fail, as if the app had no access to images.
  * <p>
  * The patch redirects the app's calls to {@link BitmapFactory}, {@link ImageDecoder}
- * and {@link Drawable} here. The image is still decoded, so the size, the bitmap reuse of image
- * loaders and the error handling all stay as the app expects. Only the pixels are replaced,
- * before the bitmap is returned to the app, so the original image is never shown.
+ * and {@link Drawable} here. Reading only the image size is still allowed, but the pixels are never
+ * decoded, so the app shows its own fallback instead of the image.
  */
 @SuppressWarnings("unused")
 public final class BlockImagesPatch {
-
-    /**
-     * Spotify's own placeholder gray.
-     */
-    private static final int BACKGROUND_COLOR = 0xFF282828;
 
     private BlockImagesPatch() {
     }
@@ -36,99 +27,47 @@ public final class BlockImagesPatch {
     // region BitmapFactory
 
     public static Bitmap decodeStream(InputStream is) {
-        return decodeStream(is, null, null);
+        return null;
     }
 
     public static Bitmap decodeStream(InputStream is, Rect outPadding, BitmapFactory.Options opts) {
         if (opts != null && opts.inJustDecodeBounds) {
-            // Only the size is read, no pixels.
             return BitmapFactory.decodeStream(is, outPadding, opts);
         }
-
-        BitmapFactory.Options options = opts != null ? opts : new BitmapFactory.Options();
-        boolean originalMutable = options.inMutable;
-        Bitmap.Config originalConfig = options.inPreferredConfig;
-        requireMutable(options);
-        try {
-            return blank(BitmapFactory.decodeStream(is, outPadding, options));
-        } finally {
-            options.inMutable = originalMutable;
-            options.inPreferredConfig = originalConfig;
-        }
+        return null;
     }
 
     public static Bitmap decodeByteArray(byte[] data, int offset, int length) {
-        return decodeByteArray(data, offset, length, null);
+        return null;
     }
 
     public static Bitmap decodeByteArray(byte[] data, int offset, int length, BitmapFactory.Options opts) {
         if (opts != null && opts.inJustDecodeBounds) {
             return BitmapFactory.decodeByteArray(data, offset, length, opts);
         }
-
-        BitmapFactory.Options options = opts != null ? opts : new BitmapFactory.Options();
-        boolean originalMutable = options.inMutable;
-        Bitmap.Config originalConfig = options.inPreferredConfig;
-        requireMutable(options);
-        try {
-            return blank(BitmapFactory.decodeByteArray(data, offset, length, options));
-        } finally {
-            options.inMutable = originalMutable;
-            options.inPreferredConfig = originalConfig;
-        }
+        return null;
     }
 
     public static Bitmap decodeFile(String pathName) {
-        return decodeFile(pathName, null);
+        return null;
     }
 
     public static Bitmap decodeFile(String pathName, BitmapFactory.Options opts) {
         if (opts != null && opts.inJustDecodeBounds) {
             return BitmapFactory.decodeFile(pathName, opts);
         }
-
-        BitmapFactory.Options options = opts != null ? opts : new BitmapFactory.Options();
-        boolean originalMutable = options.inMutable;
-        Bitmap.Config originalConfig = options.inPreferredConfig;
-        requireMutable(options);
-        try {
-            return blank(BitmapFactory.decodeFile(pathName, options));
-        } finally {
-            options.inMutable = originalMutable;
-            options.inPreferredConfig = originalConfig;
-        }
+        return null;
     }
 
     public static Bitmap decodeFileDescriptor(FileDescriptor fd) {
-        return decodeFileDescriptor(fd, null, null);
+        return null;
     }
 
     public static Bitmap decodeFileDescriptor(FileDescriptor fd, Rect outPadding, BitmapFactory.Options opts) {
         if (opts != null && opts.inJustDecodeBounds) {
             return BitmapFactory.decodeFileDescriptor(fd, outPadding, opts);
         }
-
-        BitmapFactory.Options options = opts != null ? opts : new BitmapFactory.Options();
-        boolean originalMutable = options.inMutable;
-        Bitmap.Config originalConfig = options.inPreferredConfig;
-        requireMutable(options);
-        try {
-            return blank(BitmapFactory.decodeFileDescriptor(fd, outPadding, options));
-        } finally {
-            options.inMutable = originalMutable;
-            options.inPreferredConfig = originalConfig;
-        }
-    }
-
-    /**
-     * A mutable bitmap can be painted over in place, without a second bitmap.
-     * Hardware bitmaps can never be mutable.
-     */
-    private static void requireMutable(BitmapFactory.Options options) {
-        options.inMutable = true;
-        if (Build.VERSION.SDK_INT >= 26 && options.inPreferredConfig == Bitmap.Config.HARDWARE) {
-            options.inPreferredConfig = Bitmap.Config.ARGB_8888;
-        }
+        return null;
     }
 
     // endregion
@@ -137,24 +76,24 @@ public final class BlockImagesPatch {
 
     @TargetApi(28)
     public static Bitmap decodeBitmap(ImageDecoder.Source source) throws IOException {
-        return blank(ImageDecoder.decodeBitmap(source));
+        throw new IOException("Images are blocked");
     }
 
     @TargetApi(28)
     public static Bitmap decodeBitmap(ImageDecoder.Source source,
                                       ImageDecoder.OnHeaderDecodedListener listener) throws IOException {
-        return blank(ImageDecoder.decodeBitmap(source, listener));
+        throw new IOException("Images are blocked");
     }
 
     @TargetApi(28)
     public static Drawable decodeDrawable(ImageDecoder.Source source) throws IOException {
-        return blank(ImageDecoder.decodeDrawable(source));
+        throw new IOException("Images are blocked");
     }
 
     @TargetApi(28)
     public static Drawable decodeDrawable(ImageDecoder.Source source,
                                           ImageDecoder.OnHeaderDecodedListener listener) throws IOException {
-        return blank(ImageDecoder.decodeDrawable(source, listener));
+        throw new IOException("Images are blocked");
     }
 
     // endregion
@@ -162,95 +101,11 @@ public final class BlockImagesPatch {
     // region Drawable
 
     public static Drawable createFromStream(InputStream is, String srcName) {
-        return blank(Drawable.createFromStream(is, srcName));
+        return null;
     }
 
     public static Drawable createFromPath(String pathName) {
-        return blank(Drawable.createFromPath(pathName));
-    }
-
-    // endregion
-
-    // region Placeholder
-
-    /**
-     * @return The same bitmap painted over if it is mutable, otherwise a new placeholder of the same size.
-     */
-    private static Bitmap blank(Bitmap bitmap) {
-        if (bitmap == null) return null;
-
-        try {
-            Bitmap target = bitmap;
-            if (!bitmap.isMutable() || bitmap.isRecycled()) {
-                target = Bitmap.createBitmap(
-                        Math.max(1, bitmap.getWidth()),
-                        Math.max(1, bitmap.getHeight()),
-                        softwareConfig(bitmap.getConfig()));
-                target.setDensity(bitmap.getDensity());
-            }
-            paintPlaceholder(target);
-            return target;
-        } catch (Throwable ex) {
-            // Never return the original image.
-            return tinyPlaceholder();
-        }
-    }
-
-    /**
-     * Animated images and other drawables are replaced by a still placeholder of the same size.
-     */
-    private static Drawable blank(Drawable drawable) {
-        if (drawable == null) return null;
-
-        try {
-            Bitmap placeholder;
-            if (drawable instanceof BitmapDrawable && ((BitmapDrawable) drawable).getBitmap() != null) {
-                Bitmap bitmap = ((BitmapDrawable) drawable).getBitmap();
-                placeholder = blank(bitmap);
-                if (placeholder == bitmap) {
-                    drawable.invalidateSelf();
-                    return drawable;
-                }
-            } else {
-                int density = Resources.getSystem().getDisplayMetrics().densityDpi;
-                placeholder = Bitmap.createBitmap(
-                        Math.max(1, drawable.getIntrinsicWidth()),
-                        Math.max(1, drawable.getIntrinsicHeight()),
-                        Bitmap.Config.ARGB_8888);
-                placeholder.setDensity(density);
-                paintPlaceholder(placeholder);
-            }
-
-            if (placeholder == null) return null;
-            BitmapDrawable result = new BitmapDrawable(Resources.getSystem(), placeholder);
-            result.setBounds(drawable.getBounds());
-            return result;
-        } catch (Throwable ex) {
-            Bitmap tiny = tinyPlaceholder();
-            return tiny != null ? new BitmapDrawable(Resources.getSystem(), tiny) : null;
-        }
-    }
-
-    private static Bitmap.Config softwareConfig(Bitmap.Config config) {
-        if (config == null) return Bitmap.Config.ARGB_8888;
-        if (Build.VERSION.SDK_INT >= 26 && config == Bitmap.Config.HARDWARE) {
-            return Bitmap.Config.ARGB_8888;
-        }
-        return config;
-    }
-
-    private static Bitmap tinyPlaceholder() {
-        try {
-            Bitmap bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
-            bitmap.eraseColor(BACKGROUND_COLOR);
-            return bitmap;
-        } catch (Throwable ex) {
-            return null;
-        }
-    }
-
-    private static void paintPlaceholder(Bitmap bitmap) {
-        bitmap.eraseColor(BACKGROUND_COLOR);
+        return null;
     }
 
     // endregion
